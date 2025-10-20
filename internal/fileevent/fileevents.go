@@ -55,6 +55,7 @@ const (
 	DiscardedUnsupported     // Asset with unsupported format (deprecated, use DiscoveredUnsupported)
 	DiscardedFiltered        // Asset filtered out by user settings
 	DiscardedLocalDuplicate  // Duplicate asset in input
+	AnalysisSmallerLocalDuplicate // Smaller duplicate assert in input
 	DiscardedNotSelected     // Asset not selected for processing
 	DiscardedServerBetter    // Server has better version of asset
 
@@ -102,6 +103,7 @@ var _code = map[Code]string{
 	DiscardedUnsupported:     "discarded unsupported",
 	DiscardedFiltered:        "discarded filtered",
 	DiscardedLocalDuplicate:  "discarded local duplicate",
+	AnalysisSmallerLocalDuplicate:     "smaller duplicate",
 	DiscardedNotSelected:     "discarded not selected",
 	DiscardedServerBetter:    "discarded server better",
 
@@ -146,6 +148,7 @@ var _logLevels = map[Code]slog.Level{
 	DiscardedUnsupported:     slog.LevelWarn,
 	DiscardedFiltered:        slog.LevelWarn,
 	DiscardedLocalDuplicate:  slog.LevelWarn,
+	AnalysisSmallerLocalDuplicate:     slog.LevelWarn,
 	DiscardedNotSelected:     slog.LevelWarn,
 	DiscardedServerBetter:    slog.LevelInfo,
 
