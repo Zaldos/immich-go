@@ -273,7 +273,7 @@ func newModal(message string) tview.Primitive {
 		SetBorder(true).
 		SetTitle("Upload completed")
 	text.Box = box
-	return modal(text, 80, 2+lines)
+	return modal(text, 80, 4+lines)
 }
 
 func (uc *UpCmd) newUI(ctx context.Context, a *app.Application) *uiPage {
@@ -359,7 +359,7 @@ func (uc *UpCmd) newUI(ctx context.Context, a *app.Application) *uiPage {
 	ui.screen.AddItem(ui.footer, 3, 0, 1, 1, 0, 0, false)
 
 	// Adjust section's height
-	ui.screen.SetRows(4, 10, 0, 1)
+	ui.screen.SetRows(4, 12, 0, 1)
 	return ui
 }
 
@@ -428,19 +428,21 @@ func (ui *uiPage) createDiscoveryZone() *tview.Grid {
 	discovery.AddItem(tview.NewTextView().SetText(""), 2, 0, 1, 4, 0, 0, false)
 	// Row 3: Duplicates (local)
 	ui.addCounter(discovery, 3, "Duplicates (local)", fileevent.DiscardedLocalDuplicate)
-	// Row 4: Already on server
-	ui.addCounter(discovery, 4, "Already on server", fileevent.DiscardedServerDuplicate)
-	// Row 5: Filtered (rules)
-	ui.addCounter(discovery, 5, "Filtered (rules)", fileevent.DiscardedFiltered)
-	// Row 6: Banned
-	ui.addCounter(discovery, 6, "Banned", fileevent.DiscardedBanned)
-	// Row 7: Missing sidecar
-	ui.addCounter(discovery, 7, "Missing sidecar", fileevent.ProcessedMissingMetadata)
-	// Row 8: Total discovered
-	discovery.AddItem(tview.NewTextView().SetText("Total discovered"), 8, 0, 1, 1, 0, 0, false)
-	ui.addDiscoveryCounter(discovery, 8, "discoveredCount", "discoveredSize")
+	// Row 4: Duplicates (small)
+	ui.addCounter(discovery, 4, "Duplicates (small)", fileevent.AnalysisSmallerLocalDuplicate)
+	// Row 5: Already on server
+	ui.addCounter(discovery, 5, "Already on server", fileevent.DiscardedServerDuplicate)
+	// Row 6: Filtered (rules)
+	ui.addCounter(discovery, 6, "Filtered (rules)", fileevent.DiscardedFiltered)
+	// Row 7: Banned
+	ui.addCounter(discovery, 7, "Banned", fileevent.DiscardedBanned)
+	// Row 8: Missing sidecar
+	ui.addCounter(discovery, 8, "Missing sidecar", fileevent.ProcessedMissingMetadata)
+	// Row 9: Total discovered
+	discovery.AddItem(tview.NewTextView().SetText("Total discovered"), 9, 0, 1, 1, 0, 0, false)
+	ui.addDiscoveryCounter(discovery, 9, "discoveredCount", "discoveredSize")
 
-	discovery.SetSize(9, 4, 1, 1).SetColumns(20, 8, 2, 10)
+	discovery.SetSize(10, 4, 1, 1).SetColumns(20, 8, 2, 10)
 	return discovery
 }
 

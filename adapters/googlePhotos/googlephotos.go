@@ -348,7 +348,10 @@ func (toc *TakeoutCmd) solvePuzzle(ctx context.Context) error {
 func (toc *TakeoutCmd) passTwo(ctx context.Context, gOut chan *assets.Group) error {
 	dirs := gen.MapKeys(toc.catalogs)
 	sort.Strings(dirs)
+	logger := toc.processor.Logger().Log()
 	for _, dir := range dirs {
+		logger.Log(ctx, slog.LevelInfo, fmt.Sprintf("Filtering directory: %s", dir))
+		logger.Info("Alt Filtering directory", "dir", dir)
 		if len(toc.catalogs[dir].matchedFiles) > 0 {
 			err := toc.handleDir(ctx, dir, gOut)
 			if err != nil {
@@ -390,67 +393,139 @@ type FileInfo struct {
 	largestSize int64
 }
 
+// dir = folder in the takeout e.g. Takeout/Google Photos/Photos from 2022
 func (toc *TakeoutCmd) handleDir(ctx context.Context, dir string, gOut chan *assets.Group) error {
 	catalog := toc.catalogs[dir]
+	log := toc.processor.Logger().Log()
 
+	//////////////////////////////////////////////////////////////////////////////////////////////////////
+	/// motion video deduplication ////// motion video deduplication ////// motion video deduplication ///
+	//////////////////////////////////////////////////////////////////////////////////////////////////////
+
+	// Make a map of fileName (no ext) -> File info (ext, size)
+	// for all files in current folder
+	// probably only ever 2 max matches for image video pairings
 	fileSizeByExt := map[string]*FileInfo{}
 	for name, a := range catalog.matchedFiles {
-		fileName := strings.TrimSuffix(name, path.Ext(name))
-		fileInfo, ok := fileSizeByExt[fileName]
+		fileNameNoExt := strings.TrimSuffix(name, path.Ext(name))
+		fileInfo, ok := fileSizeByExt[fileNameNoExt]
+		fileSize := int64(a.FileSize)
 		if !ok {
 			fileInfo = &FileInfo{}
-			fileSizeByExt[fileName] = fileInfo
+			fileSizeByExt[fileNameNoExt] = fileInfo
 		}
 		fileInfo.matches = append(fileInfo.matches, struct {
 			extension string
 			size      int64
 		}{
 			extension: path.Ext(a.OriginalFileName),
-			size:      int64(a.FileSize),
+			size:      fileSize,
 		})
-		if int64(a.FileSize) > fileInfo.largestSize {
-			fileInfo.largestSize = int64(a.FileSize)
+		if fileSize > fileInfo.largestSize {
+			fileInfo.largestSize = fileSize
 		}
 	}
 
 	dirEntries := make([]*assets.Asset, 0, len(catalog.matchedFiles))
 
 	// Filter and sort the files
-	for name := range catalog.matchedFiles {
-		a := catalog.matchedFiles[name]
-		key := fileKeyTracker{baseName: name, size: int64(a.FileSize)}
+	for fileNameWthExt := range catalog.matchedFiles {
+		a := catalog.matchedFiles[fileNameWthExt]
+		key := fileKeyTracker{baseName: fileNameWthExt, size: int64(a.FileSize)}
 		track, _ := toc.fileTracker.Load(key) // track := to.fileTracker[key]
 
-		fileName := strings.TrimSuffix(name, path.Ext(name))
-		fileInfo := fileSizeByExt[fileName]
-		if fileInfo != nil && int64(a.FileSize) < fileInfo.largestSize {
-			sortedMatches := make([]struct {
-				extension string
-				size      int64
-			}, len(fileInfo.matches))
-			copy(sortedMatches, fileInfo.matches)
-			sort.Slice(sortedMatches, func(i, j int) bool {
-				return sortedMatches[i].size > sortedMatches[j].size
-			})
-
-			var matchesInfo []string
-			for _, m := range sortedMatches {
-				matchesInfo = append(matchesInfo, fmt.Sprintf("[%s-%s]", m.extension, formatBytes(m.size)))
-			}
-
-			toc.logMessage(ctx, fileevent.AnalysisSmallerLocalDuplicate, a.File, strings.Join(matchesInfo, "; "))
+		// Filter on metadata
+		if code := toc.filterOnMetadata(ctx, a); code != fileevent.Code(0) {
 			continue
 		}
+
+		//////////////////////////////////////////////////////////////////////////////////////////////////////
+		/// motion video deduplication ////// motion video deduplication ////// motion video deduplication ///
+		//////////////////////////////////////////////////////////////////////////////////////////////////////
+		// motion video example
+		// 20240211_120305.jpg
+		// 20240211_120305.jpg.supplemental-metadata.json
+		// 20240211_120305.MP4
+		{
+			fileNameNoExt := strings.TrimSuffix(fileNameWthExt, path.Ext(fileNameWthExt))
+			fileExt := path.Ext(fileNameWthExt)
+
+			ignoreFiles := [3]string{"MOVIE(1).mp4", "20251018_095600(1).mp4", "20251021_104057_1(1).mp4"}
+			isIgnoreFile := false
+
+			for _, word := range ignoreFiles {
+				if word == fileNameWthExt {
+					isIgnoreFile = true
+					break
+				}
+			}
+
+			if !isIgnoreFile && strings.ToLower(fileExt) == ".mp4" {
+				var matchingKeys []string
+				var supplementalFiles []struct {
+					fullFileName string
+					extension    string
+				}
+				for jsonKey := range catalog.jsons {
+					lowerKey := strings.ToLower(jsonKey)
+
+					if strings.HasPrefix(lowerKey, strings.ToLower(fileNameNoExt)) {
+						matchingKeys = append(matchingKeys, jsonKey)
+
+						sourceExtension := "unknown"
+						if strings.Contains(lowerKey, "jpg") {
+							if strings.Contains(lowerKey, "mp4") {
+								sourceExtension = "error"
+							} else {
+								sourceExtension = "jpg"
+							}
+						} else if strings.Contains(lowerKey, "mp4") {
+							sourceExtension = "mp4"
+						} else if strings.Contains(lowerKey, "heic") {
+							sourceExtension = "heic"
+						}
+
+						if sourceExtension == "unknown" || sourceExtension == "error" {
+							log.Info("source extension issue:", "ext", sourceExtension, "file", jsonKey)
+						}
+
+						supplementalFiles = append(supplementalFiles, struct {
+							fullFileName string
+							extension    string
+						}{
+							fullFileName: jsonKey,
+							extension:    sourceExtension,
+						})
+					}
+				}
+
+				if len(matchingKeys) == 0 {
+					log.Info("file is umatched and shouldnt be here:", "name", fileNameWthExt)
+				} else if len(matchingKeys) == 1 {
+					// we only care about these
+					// log.Info("file is matched to exactly 1:", "json file", matchingKeys[0], "name", fileNameWthExt)
+					if strings.Contains(matchingKeys[0], ".HEIC") {
+						//ignore
+					} else if strings.Contains(matchingKeys[0], ".mp4") {
+						//maybe skip
+						log.Info("file is matched to mp4 json file, keeping:", "json file", matchingKeys[0], "name", fileNameWthExt)
+					} else {
+						// log.Info("file is matched to non mp4 json file, removing?:", "json file", matchingKeys[0], "name", fileNameWthExt)
+						toc.processor.RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.AnalysisSmallerLocalDuplicate, fmt.Sprintf("skipping video file as source of meta comes only from a non mp4/heic source) size(%s)", formatBytes(int64(a.FileSize))))
+						continue
+					}
+				} else {
+					log.Info("file is matched to more than 1:", "count", len(matchingKeys), "name", fileNameWthExt)
+				}
+			}
+		}
+
 		if track.status == fileevent.ProcessedUploadSuccess {
 			a.Close()
 			toc.processor.RecordAssetDiscarded(ctx, a.File, int64(a.FileSize), fileevent.DiscardedLocalDuplicate, "local duplicate")
 			continue
 		}
 
-		// Filter on metadata
-		if code := toc.filterOnMetadata(ctx, a); code != fileevent.Code(0) {
-			continue
-		}
 		dirEntries = append(dirEntries, a)
 	}
 
